@@ -1,6 +1,8 @@
 import StmtFSM::*;
 import FFT::*;
 
+import Ethernet::*;
+
 import ClientServer::*;
 import FixedPoint::*;
 import Complex::*;
@@ -17,8 +19,9 @@ import Equalisation::*;
 import Detection::*;
 import Interleaver::*;
 import Viterbi::*;
-
 import Mapper::*;
+
+import MicroRV::*;
 
 interface SOC_IFC;
   (* always_ready, always_enabled *)
@@ -34,7 +37,7 @@ typedef 64 FFT_SIZE;
 module mkSoc(SOC_IFC);
   Reg#(Bool) start <- mkReg(False);
 
-  FFT_IFC#(FFT_SIZE) fft <- mkStreamFFT64;
+  StreamFFT#(FFT_SIZE) fft <- mkStreamFFT64;
 
   Vector#(FFT_SIZE, Cmplx) vector = replicate(0);
 
@@ -44,41 +47,31 @@ module mkSoc(SOC_IFC);
     vector[i] = cmplx(fromReal(rPart), fromReal(iPart));
   end
 
-  //let cordic_test <- mkCordicTest;
+  Reg#(Bit#(16)) index <- mkReg(0);
 
-  let test <- mkTestSynchronizer;
+  //let cordic_test <- mkCordicTest;
+  mkTestMicroRV;
 
   //mkAutoFSM(seq
   //  while (!start) noAction;
 
-  //  //par
-  //  //  while (True) fft.enq(vector);
-  //  //  while (True) action
-  //  //    fft.deq;
-  //  //    Bit#(64) t <- $time;
-  //  //    $display("%d", t / 10);
-  //  //    if (t > 10000) $finish;
-  //  //  endaction
-  //  //endpar
-
-  //  fft.enq(vector);
-
-  //  action
-  //    fft.deq;
-  //    for (Integer i=0; i < valueof(FFT_SIZE); i = i + 1) begin
-  //      $write(formatFxpt(fft.response[i].rel), ", ");
-  //      $write(formatFxpt(fft.response[i].img));
-  //      $display;
-  //    end
+  //  for (index <= 0; index < 64; index <= index + 1) action
+  //    fft.put(vector[index]);
   //  endaction
+
+  //  for (index <= 0; index < 64; index <= index + 1) action
+  //    Cmplx x <- fft.get;
+  //    //$write(formatFxpt(x.rel), ", ");
+  //    fxptWrite(8, x.rel); $write(" "); fxptWrite(8, x.img); $display;
+  //    //$write(formatFxpt(x.img));
+  //    //$display;
+  //  endaction
+  //  while (True) action endaction
   //endseq);
 
-  Fxpt x = 0;
-  for (Integer i=0; i < valueof(FFT_SIZE); i = i + 1) begin
-    x = x + fft.response[i].rel + fft.response[i].img;
-  end
+  //let test <- mkTestSynchronizer;
 
-  method led = truncate(x.i);
+  method led = 0;
   method btn = start._write;
 endmodule
 

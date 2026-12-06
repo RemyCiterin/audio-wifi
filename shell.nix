@@ -5,7 +5,7 @@ pkgs.mkShell {
     # RTL simulation
     pkgs.bluespec
     pkgs.verilator
-    pkgs.verilog
+    pkgs.iverilog
     pkgs.gtkwave
 
     # Some tools for FPGA implementation
@@ -15,6 +15,11 @@ pkgs.mkShell {
     pkgs.icestorm
     pkgs.python313Packages.apycula
     pkgs.openfpgaloader
+
+    pkgs.tcpdump
+    pkgs.ethtool
+
+    pkgs.pkgsCross.riscv32-embedded.buildPackages.binutils
 
     # View dot files
     pkgs.xdot

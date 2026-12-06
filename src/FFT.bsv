@@ -4,7 +4,9 @@ import Complex::*;
 import Vector::*;
 import Real::*;
 
+import BRAMCore::*;
 import SpecialFIFOs::*;
+import ConfigReg::*;
 import RegFile::*;
 import FIFOF::*;
 
@@ -18,42 +20,6 @@ function Fmt formatFxpt(Fxpt x) provisos(Bits#(Fxpt,a));
 
   return $format("%d.%d", fshow(fxptGetInt(x)), fshow((fxptGetFrac(x)*100) >> 16));
 endfunction
-
-// 64-th unit roots: e^(2j * PI * k / 64) for k in [0, 63]
-Cmplx unit_circle_64[64] = {
-  cmplx(1.0, 0.0),cmplx(0.9951847266721969, 0.0980171403295606),
-  cmplx(0.9807852804032304, 0.19509032201612825),cmplx(0.9569403357322088, 0.29028467725446233),
-  cmplx(0.9238795325112867, 0.3826834323650898),cmplx(0.881921264348355, 0.47139673682599764),
-  cmplx(0.8314696123025452, 0.5555702330196022),cmplx(0.773010453362737, 0.6343932841636455),
-  cmplx(0.7071067811865476, 0.7071067811865475),cmplx(0.6343932841636455, 0.773010453362737),
-  cmplx(0.5555702330196023, 0.8314696123025452),cmplx(0.4713967368259978, 0.8819212643483549),
-  cmplx(0.38268343236508984, 0.9238795325112867),cmplx(0.29028467725446233, 0.9569403357322089),
-  cmplx(0.19509032201612833, 0.9807852804032304),cmplx(0.09801714032956077, 0.9951847266721968),
-  cmplx(0.0, 1.0),cmplx(-0.09801714032956065, 0.9951847266721969),
-  cmplx(-0.1950903220161282, 0.9807852804032304),cmplx(-0.29028467725446216, 0.9569403357322089),
-  cmplx(-0.3826834323650897, 0.9238795325112867),cmplx(-0.4713967368259977, 0.881921264348355),
-  cmplx(-0.555570233019602, 0.8314696123025455),cmplx(-0.6343932841636454, 0.7730104533627371),
-  cmplx(-0.7071067811865475, 0.7071067811865476),cmplx(-0.773010453362737, 0.6343932841636455),
-  cmplx(-0.8314696123025453, 0.5555702330196022),cmplx(-0.8819212643483549, 0.47139673682599786),
-  cmplx(-0.9238795325112867, 0.3826834323650899),cmplx(-0.9569403357322088, 0.2902846772544624),
-  cmplx(-0.9807852804032304, 0.1950903220161286),cmplx(-0.9951847266721968, 0.09801714032956083),
-  cmplx(-1.0, 0.0),cmplx(-0.9951847266721969, -0.09801714032956059),
-  cmplx(-0.9807852804032304, -0.19509032201612836),cmplx(-0.9569403357322089, -0.2902846772544621),
-  cmplx(-0.9238795325112868, -0.38268343236508967),cmplx(-0.881921264348355, -0.47139673682599764),
-  cmplx(-0.8314696123025455, -0.555570233019602),cmplx(-0.7730104533627371, -0.6343932841636453),
-  cmplx(-0.7071067811865477, -0.7071067811865475),cmplx(-0.6343932841636459, -0.7730104533627367),
-  cmplx(-0.5555702330196022, -0.8314696123025452),cmplx(-0.47139673682599786, -0.8819212643483549),
-  cmplx(-0.38268343236509034, -0.9238795325112865),cmplx(-0.29028467725446244, -0.9569403357322088),
-  cmplx(-0.19509032201612866, -0.9807852804032303),cmplx(-0.09801714032956045, -0.9951847266721969),
-  cmplx(0.0, -1.0),cmplx(0.09801714032956009, -0.9951847266721969),
-  cmplx(0.1950903220161283, -0.9807852804032304),cmplx(0.29028467725446205, -0.9569403357322089),
-  cmplx(0.38268343236509, -0.9238795325112866),cmplx(0.4713967368259976, -0.881921264348355),
-  cmplx(0.5555702330196018, -0.8314696123025455),cmplx(0.6343932841636456, -0.7730104533627369),
-  cmplx(0.7071067811865474, -0.7071067811865477),cmplx(0.7730104533627367, -0.6343932841636459),
-  cmplx(0.8314696123025452, -0.5555702330196022),cmplx(0.8819212643483548, -0.4713967368259979),
-  cmplx(0.9238795325112865, -0.3826834323650904),cmplx(0.9569403357322088, -0.2902846772544625),
-  cmplx(0.9807852804032303, -0.19509032201612872),cmplx(0.9951847266721969, -0.0980171403295605)
-};
 
 function Cmplx complexTimesI(Cmplx x);
   return Complex{rel: - x.img, img: x.rel};
@@ -386,7 +352,12 @@ module mkPipelineFFTRadix4#(
   endmethod
 endmodule
 
-module mkStreamFFT#(Bool inverse) (FFT_IFC#(n));
+interface StreamFFT#(numeric type n);
+  method Action put(Cmplx sample);
+  method ActionValue#(Cmplx) get;
+endinterface
+
+module mkStreamFFT#(Bool inverse) (StreamFFT#(n));
   Integer n = valueof(n);
 
   Server#(Cmplx, Cmplx) stages[log2(n)];
@@ -394,17 +365,14 @@ module mkStreamFFT#(Bool inverse) (FFT_IFC#(n));
     stages[stage] <- mkStageStreamFFT(inverse, 2 ** stage);
   end
 
-  Reg#(Bool) input_valid[2] <- mkCReg(2, False);
-  Reg#(Bit#(TLog#(n))) input_index <- mkReg(0);
-  Reg#(Vector#(n, Cmplx)) input_buffer <- mkRegU;
+  RegFile#(Bit#(TLog#(n)), Cmplx) input_buffer <- mkRegFileFull;
+  Reg#(Bit#(TAdd#(1,TLog#(n)))) input_head <- mkReg(0);
+  Reg#(Bit#(TLog#(n))) input_tail <- mkReg(0);
 
-  Reg#(Bit#(TLog#(TAdd#(n, 1)))) output_index[2] <- mkCReg(2, fromInteger(0));
-  Reg#(Vector#(n, Cmplx)) output_buffer <- mkRegU;
-
-  rule send_input if (input_valid[0]);
-    stages[0].request.put(input_buffer[reverseBits(input_index)]);
-    if (input_index + 1 == 0) input_valid[0] <= False;
-    input_index <= input_index + 1;
+  rule send_input if (input_head == fromInteger(n));
+    stages[0].request.put(input_buffer.sub(reverseBits(input_tail)));
+    if (input_tail + 1 == 0) input_head <= 0;
+    input_tail <= input_tail + 1;
   endrule
 
   for (Integer i=1; i < log2(n); i = i + 1) begin
@@ -414,23 +382,12 @@ module mkStreamFFT#(Bool inverse) (FFT_IFC#(n));
     endrule
   end
 
-  rule receive_output if (output_index[1] < fromInteger(n));
-    let x <- stages[log2(n)-1].response.get;
-    output_index[1] <= output_index[1] + 1;
-    output_buffer[output_index[1]] <= x;
-  endrule
-
-  method canEnq = !input_valid[1];
-  method Action enq (Vector#(n, Cmplx) data) if (!input_valid[1]);
-    input_valid[1] <= True;
-    input_buffer <= data;
+  method Action put(Cmplx sample) if (input_head != fromInteger(n));
+    input_buffer.upd(truncate(input_head), sample);
+    input_head <= input_head + 1;
   endmethod
 
-  method response = output_buffer;
-  method valid = output_index[0] == fromInteger(n);
-  method Action deq if (output_index[0] == fromInteger(n));
-    output_index[0] <= 0;
-  endmethod
+  interface get = stages[log2(n)-1].response.get;
 endmodule
 
 interface ShiftReg#(type t);
@@ -438,10 +395,32 @@ interface ShiftReg#(type t);
   (* always_ready *) method Action push(t value);
 endinterface
 
-module mkShiftReg#(Integer n, function t init(Integer i)) (ShiftReg#(t)) provisos(Bits#(t, tW));
+module mkShiftRegCyclic
+  #(Integer n, function t initFn(Integer i)) (ShiftReg#(t)) provisos(Bits#(t, tW));
+  RegFile#(Bit#(16), t) rf <- mkRegFile(0, fromInteger(n-1));
+  RWire#(Tuple2#(Bit#(16),t)) update <- mkRWire;
+  Reg#(Bit#(16)) head <- mkReg(0);
+  Reg#(Bool) init <- mkReg(False);
+
+  (* fire_when_enabled, no_implicit_conditions *)
+  rule canon;
+    if (update.wget matches tagged Valid {.addr,.value} &&& init) rf.upd(addr, value);
+    for (Integer i=0; i < n; i = i + 1) if (!init && fromInteger(i) == head) rf.upd(head,initFn(i));
+    if (!init || isValid(update.wget)) head <= head == fromInteger(n-1) ? 0 : head + 1;
+    init <= init || head == fromInteger(n-1);
+  endrule
+
+  method t first if (init) = rf.sub(head);
+  method Action push(t value) if (init);
+    update.wset(tuple2(head, value));
+  endmethod
+endmodule
+
+module mkShiftRegClassic
+  #(Integer n, function t initFn(Integer i)) (ShiftReg#(t)) provisos(Bits#(t, tW));
   Reg#(t) buffer[n];
   for (Integer i=0; i < n; i = i + 1) begin
-    buffer[i] <- mkReg(init(i));
+    buffer[i] <- mkReg(initFn(i));
   end
 
   method t first = buffer[0];
@@ -452,6 +431,59 @@ module mkShiftReg#(Integer n, function t init(Integer i)) (ShiftReg#(t)) proviso
       buffer[i] <= buffer[i + 1];
     end
   endmethod
+endmodule
+
+module mkShiftReg
+  #(Integer n, function t initFn(Integer i)) (ShiftReg#(t)) provisos(Bits#(t, tW));
+  if (n < 8) begin
+    let ifc <- mkShiftRegClassic(n, initFn);
+    return ifc;
+  end else begin
+    let ifc <- mkShiftRegCyclic(n, initFn);
+    return ifc;
+  end
+endmodule
+
+module mkSampleToSymbol(Server#(t, Vector#(n,t))) provisos(Bits#(t,tW));
+  Vector#(n, Reg#(t)) buffer <- replicateM(mkRegU);
+  Reg#(Bit#(n)) valid[2] <- mkCReg(2, 0);
+  Integer n = valueof(n);
+
+  interface Get response;
+    method ActionValue#(Vector#(n,t)) get if (valid[0] == '1);
+      valid[0] <= 0;
+      return readVReg(buffer);
+    endmethod
+  endinterface
+
+  interface Put request;
+    method Action put(t x) if (valid[1][0] == 0);
+      for (Integer i=0; i < n-1; i = i + 1) buffer[i] <= buffer[i+1];
+      valid[1] <= (valid[1] >> 1) | (1 << (n-1));
+      buffer[n-1] <= x;
+    endmethod
+  endinterface
+endmodule
+
+module mkSymbolToSample(Server#(Vector#(n,t), t)) provisos(Bits#(t,tW));
+  Vector#(n, Reg#(t)) buffer <- replicateM(mkRegU);
+  Reg#(Bit#(n)) valid[2] <- mkCReg(2, 0);
+  Integer n = valueof(n);
+
+  interface Get response;
+    method ActionValue#(t) get if (valid[0][0] == 1);
+      for (Integer i=0; i < n-1; i = i + 1) buffer[i] <= buffer[i+1];
+      valid[0] <= valid[0] >> 1;
+      return buffer[0];
+    endmethod
+  endinterface
+
+  interface Put request;
+    method Action put(Vector#(n, t) x) if (valid[1] == 0);
+      writeVReg(buffer, x);
+      valid[1] <= '1;
+    endmethod
+  endinterface
 endmodule
 
 module mkStageStreamFFT#(Bool inverse, Integer n) (Server#(Cmplx, Cmplx));
@@ -564,13 +596,13 @@ module mkRowColFFT16#(Bool inverse) (FFT_IFC#(16));
 endmodule
 
 (* synthesize *)
-module mkStreamFFT64(FFT_IFC#(64));
+module mkStreamFFT64(StreamFFT#(64));
   let fft <- mkStreamFFT(False);
   return fft;
 endmodule
 
 (* synthesize *)
-module mkStreamIFFT64(FFT_IFC#(64));
+module mkStreamIFFT64(StreamFFT#(64));
   let fft <- mkStreamFFT(True);
   return fft;
 endmodule

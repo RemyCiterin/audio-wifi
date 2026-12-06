@@ -271,9 +271,9 @@ module mkSynchronizer(Synchronizer);
       peak_detector[i] <= peak_detector[i+1];
     end
 
-    //$write("samples[%0d] = ", input_number);
+    $write("samples[%0d] = ", input_number, y_norm);
     //fxptWrite(8, y_norm);
-    //$display;
+    $display;
 
     color_graph(0, 0, 0);
     draw_graph(input_number, signExtend(pack(y_norm)), 1000000/200, 65536*32);
@@ -397,7 +397,7 @@ endinterface
 (* synthesize *)
 module mkWifiDecoder(WifiDecoder);
   Synchronizer synchronizer <- mkSynchronizer;
-  FFT_IFC#(64) fft_64 <- mkStreamFFT64;
+  StreamFFT#(64) fft_64 <- mkStreamFFT64;
   Equalisation equalisation <- mkFullEqualisation;
   DeInterleaver deinterleaver <- mkDeInterleaver;
   Reg#(Bool) first_decoded <- mkReg(True);
@@ -435,27 +435,38 @@ module mkWifiDecoder(WifiDecoder);
     state <= Idle;
   endrule
 
-  rule synchronizer_to_fft if (symbol_credits > 0);
+  let sync2fft <- mkSymbolToSample;
+  rule synchronizer_to_fft1 if (symbol_credits > 0);
     symbol_credits <= symbol_credits - fromInteger(data_bits_per_ofdm(rate));
     output_credits <= output_credits + fromInteger(data_bits_per_ofdm(rate));
     let symbol <- synchronizer.get_ofdm_symbol;
-    fft_64.enq(symbol);
+    sync2fft.request.put(symbol);
   endrule
 
-  rule from_fft;
-    Symbol symbol = fft_64.response;
+  rule synchronizer_to_fft2;
+    let sample <- sync2fft.response.get;
+    fft_64.put(sample);
+  endrule
+
+  let fft2equal <- mkSampleToSymbol;
+  rule from_fft1;
+    Symbol symbol <- fft2equal.response.get;
     equalisation.put(symbol);
-    fft_64.deq;
+  endrule
+
+  rule from_fft2;
+    let sample <- fft_64.get;
+    fft2equal.request.put(sample);
   endrule
 
   rule from_equalisation;
     Symbol symbol <- equalisation.get;
     demapper.put(rate, symbol);
 
-    //printer.put(symbol);
-    //for (Integer i=0; i < 64; i = i + 1) begin
-    //  draw_graph(pack(symbol[i].rel), pack(symbol[i].img), 65536*2, 65536*2);
-    //end
+    printer.put(symbol);
+    for (Integer i=0; i < 64; i = i + 1) begin
+      draw_graph(pack(symbol[i].rel), pack(symbol[i].img), 65536*2, 65536*2);
+    end
   endrule
 
   rule from_demapper;
@@ -539,7 +550,7 @@ module mkTestSynchronizer(Empty);
     return unpack(pack(x)[msb_index:lsb_index]);
   endfunction
 
-  RegFile#(Bit#(32), Int#(32)) samples <- mkRegFileLoad("samples.hex", 0, 941000);
+  RegFile#(Bit#(32), Bit#(8)) samples <- mkRegFileLoad("samples.hex", 0, 941000);
   Reg#(Bit#(32)) sample_num <- mkReg(0);
 
   Reg#(Complex#(FixedPoint#(16,16))) signal <- mkReg(0);
@@ -566,7 +577,8 @@ module mkTestSynchronizer(Empty);
   mkAutoFSM(seq
       render_graph();
       while (sample_num < 941000) action
-        Fxpt sample = intToFxpt(samples.sub(sample_num));
+        Int#(8) sample_int = unpack(samples.sub(sample_num));
+        Fxpt sample = Fxpt{i:(sample_int < 0 ? -1 : 0), f:{pack(sample_int)[6:0], 0}};
         sample_num <= sample_num + 1;
 
         // TODO: improve low-pass-filter

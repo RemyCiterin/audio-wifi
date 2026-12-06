@@ -12,10 +12,14 @@ SIM_FILE = ./build/mkTop_sim
 LIB = \
 			$(BLUESPECDIR)/Verilog/SizedFIFO.v \
 			$(BLUESPECDIR)/Verilog/SizedFIFO0.v \
+			$(BLUESPECDIR)/Verilog/SyncResetA.v \
 			$(BLUESPECDIR)/Verilog/FIFO1.v \
+			$(BLUESPECDIR)/Verilog/FIFOL1.v \
 			$(BLUESPECDIR)/Verilog/FIFO2.v \
 			$(BLUESPECDIR)/Verilog/FIFO20.v \
 			$(BLUESPECDIR)/Verilog/FIFO10.v \
+			$(BLUESPECDIR)/Verilog/SyncFIFO.v \
+			$(BLUESPECDIR)/Verilog/SizedFIFOL.v \
 			$(BLUESPECDIR)/Verilog/BRAM1.v \
 			$(BLUESPECDIR)/Verilog/BRAM2.v \
 			$(BLUESPECDIR)/Verilog/BRAM1Load.v \
@@ -56,6 +60,16 @@ dot:
 	$(foreach f, $(DOT_FILES), sed -i '/_block_ram_apply_write/d' $(f);)
 	$(foreach f, $(DOT_FILES), sed -i '/Sched /d' $(f);)
 
+setup:
+	sudo sysctl -w net.ipv4.conf.enp0s31f6.arp_accept=1
+	sudo ifconfig enp0s31f6 192.168.18.254
+
+ethtool:
+	ethtool -S enp0s31f6 | grep rx
+
+tcpdump:
+	sudo tcpdump -XX -n -i enp0s31f6
+
 .PHONY: compile
 compile:
 	bsc \
@@ -76,8 +90,8 @@ run:
 .PHONY: yosys
 yosys:
 	yosys \
-		-DULX3S -p "synth_ecp5 -abc9 -abc2 -top top -json ./build/mkTop.json" \
-		$(LIB) build/*.v src/Top.v
+		-DULX3S -q -p "synth_ecp5 -abc9 -abc2 -top eth_top -json ./build/mkTop.json" \
+		$(LIB) build/*.v src/top.v #src/Top.v
 
 .PHONY: nextpnr
 nextpnr:
@@ -88,6 +102,19 @@ nextpnr:
 ecppack:
 	ecppack --compress --svf-rowsize 100000 --svf ./build/mkTop.svf \
 		./build/mkTop_out.config ./build/mkTop.bit
+
+.PHONY: prog
+prog:
+	sudo fujprog ./build/mkTop.bit -t | tee log.txt
+
+# Used to test the performance (FMAX and ressources) of a design named `mkTest` and ignoring the IO
+# unconstrained pins of the FPGA (assign up-to 365 IO pins randomly)
+.PHONY: test_fmax
+test_fmax: compile
+	yosys -DULX3S -p "synth_ecp5 -abc2 -top mkTest -json /tmp/test.json" \
+		build/*.v $(LIB)
+	nextpnr-ecp5 --force --timing-allow-fail --json /tmp/test.json --lpf ulx3s.lpf \
+		--textcfg ./build/mkTop_out.config --85k --package CABGA381 --lpf-allow-unconstrained
 
 .PHONY: clean
 clean:
