@@ -16,6 +16,8 @@ pkgs.mkShell {
     pkgs.python313Packages.apycula
     pkgs.openfpgaloader
 
+    pkgs.c3c
+
     pkgs.tcpdump
     pkgs.ethtool
 

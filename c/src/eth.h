@@ -50,6 +50,74 @@ typedef struct {
   uint8_t zero_padding[14];
 } arp_packet_t;
 
+typedef struct {
+  // Version (bits 0-3) and IHL (bits 4-7)
+  // Version is always equal to 4
+  // Only 5 is supported for IHL here (5-word headers <==> no options)
+  uint8_t version_and_ihl;
+
+  // DSCP (bits 0-5) and ECN (bits 6-7)
+  uint8_t dscp_and_ecn;
+
+  // Total length of the header+payload in bytes
+  uint16_t total_length;
+
+  // ID for tracking
+  uint16_t identification;
+
+  // FLAGS (bit 0 is reserved, bit 1 is Don't Fragment, bit 2 is More Fragments, all except the last
+  // fragment have this flag set), then the fragment offset is in unit of 8 bytes
+  uint16_t flags_and_fragment_offset;
+
+  // Time to live in seconds
+  uint8_t time_to_live;
+
+  // 6 is TCP and 17 is UDP
+  uint8_t protocol;
+
+  // 1-complement sum of all the fields in the header
+  uint16_t header_checksum;
+
+  // IP source address
+  ip_addr_t src_addr;
+
+  // IP destination address
+  ip_addr_t dst_addr;
+} ip_header_t;
+
+typedef struct {
+  // TCP source port
+  uint16_t src_port;
+
+  // TCP destination port
+  uint16_t dst_port;
+
+
+  uint32_t sequence_number;
+
+  uint32_t ack_number;
+
+  // Size of the TCP header in 32-bits words
+  uint8_t data_offset;
+
+  // CWR: Congestion window reduced
+  // ECE: Echo
+  // URG: Indicates that the Urgent pointer field is significant
+  // ACK: Indicates that the Acknowledgment field is significant
+  // PSH
+  // RST
+  // SYN
+  // FIN
+  uint8_t flags;
+
+  // Size of the receive window
+  uint16_t window;
+
+  uint16_t checksum;
+
+  uint16_t urgent_pointer;
+} tcp_header_t;
+
 // Send an ethernet frame (add the preamble and CRC)
 void eth_send_packet(uint8_t *bytes, int size);
 

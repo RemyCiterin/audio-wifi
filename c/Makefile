@@ -4,15 +4,15 @@ compiler_rt:
 	echo 'comptime { _ = @import("std"); }' > build/dummy.zig
 	zig build-lib build/dummy.zig \
 	  -target riscv32-freestanding \
-	  -mcpu=generic_rv32 \
+	  -mcpu=generic_rv32+m \
 	  -fcompiler-rt \
-	  -OReleaseSmall \
-		-femit-bin=build/libcompiler_rt.a
+		-femit-bin=build/libcompiler_rt.a \
+	  -OReleaseSmall
 
 
 compile: compiler_rt
 	# No cache to fix issues with ".incbin src/test.lua"
-	zig cc --target=riscv32-freestanding-none -mcpu=generic_rv32 \
+	zig cc --target=riscv32-freestanding-none -mcpu=generic_rv32+m \
 		-ffreestanding -nostdlib src/*.c src/init.S -Tsrc/linker.ld \
 		-o build/main -fno-sanitize=undefined -I src \
 		-Wimplicit-function-declaration ./build/libcompiler_rt.a \
@@ -23,7 +23,7 @@ qemu:
   	-M virt -serial stdio -display \
   	none -m 1024M -bios none \
   	-kernel build/main \
-  	-cpu rv32,pmp=false -smp 1 \
+  	-cpu rv32,pmp=false -smp 1
 
 qemu_gdb:
 	qemu-system-riscv32 \

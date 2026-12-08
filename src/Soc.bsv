@@ -15,11 +15,12 @@ import Constants::*;
 import Header::*;
 import CORDIC::*;
 
-import Equalisation::*;
-import Detection::*;
-import Interleaver::*;
-import Viterbi::*;
-import Mapper::*;
+import Synchronization::*;
+//import Equalisation::*;
+//import Detection::*;
+//import Interleaver::*;
+//import Viterbi::*;
+//import Mapper::*;
 
 import MicroRV::*;
 

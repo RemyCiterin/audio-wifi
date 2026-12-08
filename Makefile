@@ -111,7 +111,7 @@ prog:
 # unconstrained pins of the FPGA (assign up-to 365 IO pins randomly)
 .PHONY: test_fmax
 test_fmax: compile
-	yosys -DULX3S -p "synth_ecp5 -abc2 -top mkTest -json /tmp/test.json" \
+	yosys -DULX3S -q -p "synth_ecp5 -abc2 -top mkTest -json /tmp/test.json" \
 		build/*.v $(LIB)
 	nextpnr-ecp5 --force --timing-allow-fail --json /tmp/test.json --lpf ulx3s.lpf \
 		--textcfg ./build/mkTop_out.config --85k --package CABGA381 --lpf-allow-unconstrained

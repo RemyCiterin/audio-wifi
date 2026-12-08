@@ -11,6 +11,11 @@ import FIFOF::*;
 import BRAMCore::*;
 import RegFile::*;
 
+import Synchronization::*;
+import FixedPoint::*;
+import Constants::*;
+import Complex::*;
+
 export MicroRV(..);
 export DMemRequest(..);
 export mkTestMicroRV;
@@ -554,14 +559,14 @@ module mkMicroRV#(Bool m_ext) (MicroRV);
   Wire#(Bool) stall <- mkWire;
 
   rule hazard;
-    Bool fire = True;
+    Bool rdy = True;
     let rs1 = decode2rr.first.instr.rs1;
     let rs2 = decode2rr.first.instr.rs2;
-    if (rr2exec.notEmpty && rs1 != 0 && rs1 == rr2exec.first.instr.rd) fire = False;
-    if (rr2exec.notEmpty && rs2 != 0 && rs2 == rr2exec.first.instr.rd) fire = False;
-    if (exec2wb.notEmpty && rs1 != 0 && rs1 == exec2wb.first.req.instr.rd) fire = False;
-    if (exec2wb.notEmpty && rs2 != 0 && rs2 == exec2wb.first.req.instr.rd) fire = False;
-    stall <= !fire;
+    if (rr2exec.notEmpty && rs1 != 0 && rs1 == rr2exec.first.instr.rd) rdy = False;
+    if (rr2exec.notEmpty && rs2 != 0 && rs2 == rr2exec.first.instr.rd) rdy = False;
+    if (exec2wb.notEmpty && rs1 != 0 && rs1 == exec2wb.first.req.instr.rd) rdy = False;
+    if (exec2wb.notEmpty && rs2 != 0 && rs2 == exec2wb.first.req.instr.rd) rdy = False;
+    stall <= !rdy;
   endrule
 
   rule rr if (!stall);
@@ -670,10 +675,29 @@ endmodule
 
 module mkTestMicroRV(Empty);
   let rv <- mkMicroRV(True);
-  Integer mem_size = 'h2000 / 4;
+  Integer mem_size = 'h8000 / 4;
   BRAM_DUAL_PORT#(Bit#(32), Bit#(32)) imem <- mkBRAMCore2Load(mem_size, False, "Mem.hex", False);
   BRAM_DUAL_PORT_BE#(Bit#(32), Bit#(32), 4) dmem <-
     mkBRAMCore2BELoad(mem_size, False, "Mem.hex", False);
+
+  RegFile#(Bit#(32), Bit#(8)) samples <- mkRegFileLoad("samples.hex", 0, 941000);
+  Reg#(Bit#(32)) sample_count <- mkReg(0);
+
+  CarrierDemodulation demodulation <- mkCarrierDemodulation;
+  Synchronizer synchronizer <- mkSynchronizer;
+
+  rule send_sample;
+    demodulation.put(unpack(samples.sub(sample_count)));
+    sample_count <= sample_count + 1;
+  endrule
+
+  rule to_sync;
+    match {.rel, .img} <- demodulation.get;
+    Fxpt r = Fxpt{i: rel < 0 ? -1 : 0, f: pack(rel) << 1};
+    Fxpt i = Fxpt{i: img < 0 ? -1 : 0, f: pack(img) << 1};
+    synchronizer.put_sample(cmplx(128*r, 128*i));
+    //$write("r: "); fxptWrite(8,128*r); $write(" i: "); fxptWrite(8,128*i); $display();
+  endrule
 
   rule imem_req;
     let pc <- rv.imemReq;
@@ -704,6 +728,11 @@ module mkTestMicroRV(Empty);
         mmioResp <= Valid(cycle);
       end else if (op.addr == 'h1000_0008) begin
         mmioResp <= Valid(rv.instret);
+      end else if (op.addr == 'h1000_000C) begin
+        let cmplx <- synchronizer.get_ofdm_sample;
+
+        //match {.rel, .img} <- demodulation.get;
+        //mmioResp <= Valid({pack(rel), pack(img)});
       end else begin
         dmem.a.put(0, (op.addr-'h8000_0000) >> 2, ?);
         mmioResp <= Invalid;
@@ -717,8 +746,8 @@ module mkTestMicroRV(Empty);
   endrule
 endmodule
 
-(* synthesize *)
-module mkTest(MicroRV);
-  let ifc <- mkMicroRV(True);
-  return ifc;
-endmodule
+//(* synthesize *)
+//module mkTest(MicroRV);
+//  let ifc <- mkMicroRV(True);
+//  return ifc;
+//endmodule

@@ -43,7 +43,7 @@ void send_arp_reply() {
   eth_send_packet(mac_buffer, offset);
 }
 
-void main() {
+void main_network() {
   while (1) {
     int size = eth_fill_buffer(mac_buffer, sizeof(mac_buffer) / sizeof(char));
     if (size == -1) { eth_drop_packet(); continue; }
