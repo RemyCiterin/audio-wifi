@@ -689,14 +689,12 @@ module mkTestMicroRV(Empty);
   rule send_sample;
     demodulation.put(unpack(samples.sub(sample_count)));
     sample_count <= sample_count + 1;
+    if (sample_count > 941000) $finish;
   endrule
 
   rule to_sync;
-    match {.rel, .img} <- demodulation.get;
-    Fxpt r = Fxpt{i: rel < 0 ? -1 : 0, f: pack(rel) << 1};
-    Fxpt i = Fxpt{i: img < 0 ? -1 : 0, f: pack(img) << 1};
-    synchronizer.put_sample(cmplx(128*r, 128*i));
-    //$write("r: "); fxptWrite(8,128*r); $write(" i: "); fxptWrite(8,128*i); $display();
+    let sample <- demodulation.get;
+    synchronizer.put_sample(sample);
   endrule
 
   rule imem_req;
@@ -729,10 +727,10 @@ module mkTestMicroRV(Empty);
       end else if (op.addr == 'h1000_0008) begin
         mmioResp <= Valid(rv.instret);
       end else if (op.addr == 'h1000_000C) begin
-        let cmplx <- synchronizer.get_ofdm_sample;
+        match {.rel, .img} <- synchronizer.get_ofdm_sample;
 
         //match {.rel, .img} <- demodulation.get;
-        //mmioResp <= Valid({pack(rel), pack(img)});
+        mmioResp <= Valid({pack(rel), pack(img)});
       end else begin
         dmem.a.put(0, (op.addr-'h8000_0000) >> 2, ?);
         mmioResp <= Invalid;

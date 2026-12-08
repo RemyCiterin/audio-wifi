@@ -54,7 +54,7 @@ Cmplx lts_times[64] = {
 
 interface LtsCorrelator;
   // Add a new sample to the correlator
-  method Action push(Cmplx sample);
+  method Action push(Tuple2#(Int#(16), Int#(16)) sample);
 
   // Give the result with a delay of 64 samples
   method Bit#(20) result;
@@ -70,9 +70,9 @@ module mkLtsCorrelator(LtsCorrelator);
   Vector#(64, Reg#(Int#(10))) rel_buffer <- replicateM(mkReg(0));
   Vector#(64, Reg#(Int#(10))) img_buffer <- replicateM(mkReg(0));
 
-  method Action push(Cmplx sample);
-    Bit#(1) rel = msb(sample.rel);
-    Bit#(1) img = msb(sample.img);
+  method Action push(Tuple2#(Int#(16), Int#(16)) sample);
+    Bit#(1) rel = msb(sample.fst);
+    Bit#(1) img = msb(sample.snd);
 
     for (Integer i=0; i < 64; i = i + 1) begin
       Int#(10) acc_rel = i == 0 ? 0 : rel_buffer[i-1];
@@ -96,11 +96,13 @@ module mkLtsCorrelator(LtsCorrelator);
 endmodule
 
 interface StsCorrelator;
-  method Action push(Cmplx sample);
-  (* always_ready *) method Cmplx score_y;
-  (* always_ready *) method Fxpt score_z;
+  method Action push(Cmplx0 sample);
+  (* always_ready *) method Cmplx0 score_y;
+  (* always_ready *) method Fxpt0 score_z;
 endinterface
 
+typedef Complex#(Int#(32)) Cmplx0;
+typedef Int#(32) Fxpt0;
 /////////////////////////////////////////////////////////////////////////////////////////////////
 // Schmidl & Cox algorithm based coarse synchronization:
 //
@@ -113,31 +115,35 @@ endinterface
 //
 // In addition I compute the sum of the norm of the last 144*16*9 samples and compare the previous
 // metric: if the ratio of the previous metric by this norm is too low, this means that I'am just
-// looking at noise currently.
+// looking at noise.
 /////////////////////////////////////////////////////////////////////////////////////////////////
 (* synthesize *)
 module mkStsCorrelator(StsCorrelator);
-  Reg#(Cmplx) accumulator_y <- mkReg(0);
-  Reg#(Fxpt) accumulator_z <- mkReg(0);
-  ShiftReg#(Cmplx) buffer_x_16 <- mkShiftReg(16, constFn(0));
-  ShiftReg#(Fxpt) buffer_z_144 <- mkShiftReg(16*9, constFn(0));
-  ShiftReg#(Cmplx) buffer_y_144 <- mkShiftReg(16*9, constFn(0));
-  Reg#(Cmplx) last_sample <- mkReg(0);
+  Reg#(Cmplx0) accumulator_y <- mkReg(0);
+  Reg#(Fxpt0) accumulator_z <- mkReg(0);
+  ShiftReg#(Cmplx0) buffer_x_16 <- mkShiftReg(16, constFn(0));
+  ShiftReg#(Fxpt0) buffer_z_144 <- mkShiftReg(16*9, constFn(0));
+  ShiftReg#(Cmplx0) buffer_y_144 <- mkShiftReg(16*9, constFn(0));
+  Reg#(Cmplx0) last_sample <- mkReg(0);
 
   // Compute X(t) and X(t-16)
-  Cmplx x_t = last_sample;
-  Cmplx x_tm16 = buffer_x_16.first;
+  Cmplx0 x_t = last_sample;
+  Cmplx0 x_tm16 = buffer_x_16.first;
 
   // Compute Y(t) and Y(t-16*9)
-  Cmplx y_tm144 = buffer_y_144.first;
-  Cmplx y_t = x_t * cmplxConj(x_tm16);
+  Cmplx0 y_tm144 = buffer_y_144.first;
+  Cmplx0 y_t = x_t * cmplxConj(x_tm16);
 
   // Compute Z(t) and Z(t-16*9)
-  Fxpt z_tm144 = buffer_z_144.first;
-  Fxpt z_t = (x_t * cmplxConj(x_t)).rel;
+  Fxpt0 z_tm144 = buffer_z_144.first;
+  Fxpt0 z_t = (x_t * cmplxConj(x_t)).rel;
 
-  method Action push(Cmplx sample);
+  method Action push(Cmplx0 sample);
     // Update integral computations
+    //$write("z_t => "); fxptWrite(8,z_t); $display(" ");
+    //$write("y_t => "); fxptWrite(8,y_t.rel); $write(" "); fxptWrite(8,y_t.img); $display(" ");
+    //$write("acc_y => "); fxptWrite(8,accumulator_y.rel); $write(" "); fxptWrite(8,accumulator_y.img); $display(" ");
+    //$write("acc_z => "); fxptWrite(8,accumulator_z); $display;
     accumulator_z <= accumulator_z + z_t - z_tm144;
     accumulator_y <= accumulator_y + y_t - y_tm144;
 
@@ -148,16 +154,16 @@ module mkStsCorrelator(StsCorrelator);
     last_sample <= sample;
   endmethod
 
-  method Cmplx score_y = accumulator_y;
-  method Fxpt score_z = accumulator_z;
+  method Cmplx0 score_y = accumulator_y;
+  method Fxpt0 score_z = accumulator_z;
 endmodule
 
 interface Synchronizer;
   // Send a new sample to the synchronizer
-  method Action put_sample(Cmplx sample);
+  method Action put_sample(Tuple2#(Int#(16), Int#(16)) sample);
 
   // An OFDM symbol extracted from the input samples by the synchronizer
-  method ActionValue#(Cmplx) get_ofdm_sample;
+  method ActionValue#(Tuple2#(Int#(16), Int#(16))) get_ofdm_sample;
 
   // Inform the synchronizer of the end of a frame
   method Action back_to_idle;
@@ -183,18 +189,27 @@ module mkSynchronizer(Synchronizer);
   StsCorrelator sts_correlator <- mkStsCorrelator;
 
   // use a sized fifo because some computations (like cordic can take time)
-  FIFOF#(Cmplx) input_samples <- mkSizedFIFOF(128);
+  FIFOF#(Tuple2#(Int#(16), Int#(16))) input_samples <- mkSizedFIFOF(128);
 
   //FIFOF#(Vector#(64, Cmplx)) output_symbols <- mkFIFOF;
-  FIFOF#(Cmplx) outputs <- mkFIFOF;
+  FIFOF#(Tuple2#(Int#(16), Int#(16))) outputs <- mkFIFOF;
 
   Reg#(Bit#(32)) input_number <- mkReg(0);
 
   // Keep track of the last 64 samples
-  ShiftReg#(Cmplx) input_buffer <- mkShiftReg(64, constFn(?));
+  ShiftReg#(Tuple2#(Int#(16), Int#(16))) input_buffer <- mkShiftReg(64, constFn(?));
 
   Action deq_input_samples = action
-    sts_correlator.push(input_samples.first);
+    match {.rel, .img} = input_samples.first;
+    Cmplx0 sample =
+      cmplx(
+        rel > 0 ? 1 : -1,
+        img > 0 ? 1 : -1
+        //Fxpt{i: rel > 0 ? 0 : -1, f: pack(rel)},
+        //Fxpt{i: img > 0 ? 0 : -1, f: pack(img)}
+      );
+
+    sts_correlator.push(sample);
     lts_correlator.push(input_samples.first);
     input_buffer.push(input_samples.first);
     input_number <= input_number + 1;
@@ -208,21 +223,23 @@ module mkSynchronizer(Synchronizer);
   //
   // Use the signals given by the sts correlator to find the end of the short training symbols.
   /////////////////////////////////////////////////////////////////////////////////////////////////
-  Fxpt y_z_threshold = 0.4;
+  //Fxpt0 y_z_threshold = 0.5;
 
   Integer peak_length = 8;
-  Reg#(Fxpt) peak_detector[peak_length*2+1];
+  Reg#(Fxpt0) peak_detector[peak_length*2+1];
   for (Integer i=0; i < peak_length*2+1; i = i + 1) peak_detector[i] <- mkReg(0);
 
   rule schmidl_cox_rl if (state == Idle);
     deq_input_samples;
 
     // Compute the norm of sum Y(t) and sum Z(t) for peak detection
-    Fxpt z_norm = sts_correlator.score_z * sts_correlator.score_z;
-    Fxpt y_norm = (sts_correlator.score_y * cmplxConj(sts_correlator.score_y)).rel;
+    Fxpt0 z_norm = sts_correlator.score_z * sts_correlator.score_z;
+    Fxpt0 y_norm = (sts_correlator.score_y * cmplxConj(sts_correlator.score_y)).rel;
+    //Fxpt0 z_norm = abs(sts_correlator.score_z);
+    //Fxpt0 y_norm = abs(sts_correlator.score_y.rel) + abs(sts_correlator.score_y.img);
 
     // Compare the power of Y and Z: low power peaks are not considered valids
-    if (y_norm > z_norm * y_z_threshold) begin
+    if (y_norm*2 > z_norm) begin
       // Peak detection algorithm
       Bool is_peak = True;
       for (Integer i=0; i < peak_length; i = i + 1) begin
@@ -241,9 +258,12 @@ module mkSynchronizer(Synchronizer);
       peak_detector[i] <= peak_detector[i+1];
     end
 
-    $write("samples[%0d] = ", input_number, fshow(Int#(32)'(unpack(pack(y_norm)))));
+    $display("samples[%0d] = ", input_number, y_norm, z_norm);
+    //$write("samples[%0d] = ", input_number);
     //fxptWrite(8, y_norm);
-    $display;
+    //$write("  ");
+    //fxptWrite(8, z_norm);
+    //$display;
   endrule
 
   /////////////////////////////////////////////////////////////////////////////////////////////////
@@ -299,7 +319,8 @@ module mkSynchronizer(Synchronizer);
     state <= Idle;
   endmethod
 
-  method ActionValue#(Cmplx) get_ofdm_sample if (state == Send && lts_delay < 64);
+  method ActionValue#(Tuple2#(Int#(16), Int#(16))) get_ofdm_sample
+    if (state == Send && lts_delay < 64);
     lts_delay <= lts_delay == 80 ? 0 : lts_delay + 1;
     deq_input_samples;
     return input_buffer.first;
@@ -370,14 +391,15 @@ module mkCarrierDemodulation(CarrierDemodulation);
 
     if (counter+1 >= downSamplingRate) begin
       outputQ.enq(tuple2(acc_rel, acc_img));
+      counter <= 0;
       acc_rel <= 0;
       acc_img <= 0;
     end else begin
       acc_rel <= acc_rel + signExtend(rel);
       acc_img <= acc_img + signExtend(img);
+      counter <= counter + 1;
     end
 
-    counter <= counter+1 >= downSamplingRate ? 0 : counter + 1;
     updatePhase;
   endmethod
 
@@ -389,7 +411,7 @@ module mkCarrierDemodulation(CarrierDemodulation);
 endmodule
 
 (* synthesize *)
-module mkTest(CarrierDemodulation);
-  let ifc <- mkCarrierDemodulation;
+module mkTest(Synchronizer);
+  let ifc <- mkSynchronizer;
   return ifc;
 endmodule
