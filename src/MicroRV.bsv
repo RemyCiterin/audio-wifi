@@ -11,6 +11,7 @@ import FIFOF::*;
 import BRAMCore::*;
 import RegFile::*;
 
+import Viterbi::*;
 import Synchronization::*;
 import FixedPoint::*;
 import Constants::*;
@@ -673,6 +674,21 @@ module mkMicroRV#(Bool m_ext) (MicroRV);
   method instret = instret_r;
 endmodule
 
+`ifdef BSIM
+import "BDPI" function Action clear_graph();
+import "BDPI" function Action render_graph();
+import "BDPI" function Action color_graph(Bit#(8) r, Bit#(8) g, Bit#(8) b);
+import "BDPI" function Action draw_graph
+  (Bit#(32) x, Bit#(32) y, Bit#(32) scale_x, Bit#(32) scale_y);
+`else
+function Action clear_graph() = noAction;
+function Action render_graph() = noAction;
+function Action color_graph(Bit#(8) r, Bit#(8) g, Bit#(8) b) = noAction;
+function Action draw_graph
+  (Bit#(32) x, Bit#(32) y, Bit#(32) scale_x, Bit#(32) scale_y) = noAction;
+`endif
+
+(* synthesize *)
 module mkTestMicroRV(Empty);
   let rv <- mkMicroRV(True);
   Integer mem_size = 'h8000 / 4;
@@ -685,6 +701,11 @@ module mkTestMicroRV(Empty);
 
   CarrierDemodulation demodulation <- mkCarrierDemodulation;
   Synchronizer synchronizer <- mkSynchronizer;
+
+  ConvDecoder viterbi_decoder <- mkConvDecoder;
+  Reg#(Maybe#(DataRate)) viterbi_rate <- mkRegU;
+  Reg#(Bit#(32)) viterbi_seq_lsb <- mkRegU;
+  Reg#(Bit#(2)) viterbi_state <- mkReg(0);
 
   rule send_sample;
     demodulation.put(unpack(samples.sub(sample_count)));
@@ -710,31 +731,58 @@ module mkTestMicroRV(Empty);
   rule cycle_step; cycle <= cycle + 1; endrule
 
   Reg#(Maybe#(Bit#(32))) mmioResp <- mkReg(Invalid);
-  Reg#(Bit#(32)) counter <- mkReg(0);
+
+  Reg#(Bit#(32)) draw_graph_x <- mkReg(0);
+  Reg#(Bit#(32)) draw_graph_y <- mkReg(0);
+  Reg#(Bit#(32)) draw_graph_scale_x <- mkReg(0);
+  Reg#(Bit#(2)) draw_graph_state <- mkReg(0);
 
   rule dmem_req;
     let op <- rv.dmemReq;
-    if (op.mask != 0) begin
-      if (op.addr == 'h1000_0000) $write("%c", op.data[7:0]);
-      else dmem.a.put(op.mask, (op.addr-'h8000_0000) >> 2, op.data);
+    if (op.addr == 'h1000_0000) begin
+      $write("%c", op.data[7:0]);
       $fflush(stdout);
-    end else begin
-      if (op.addr == 'h1000_0000) begin
-        mmioResp <= Valid(counter);
-        counter <= counter + 1;
-      end else if (op.addr == 'h1000_0004) begin
-        mmioResp <= Valid(cycle);
-      end else if (op.addr == 'h1000_0008) begin
-        mmioResp <= Valid(rv.instret);
-      end else if (op.addr == 'h1000_000C) begin
-        match {.rel, .img} <- synchronizer.get_ofdm_sample;
+    end else if (op.addr == 'h1000_0004) begin
+      mmioResp <= Valid(cycle);
+    end else if (op.addr == 'h1000_0008) begin
+      mmioResp <= Valid(rv.instret);
+    end else if (op.addr == 'h1000_000C) begin
+      match {.rel, .img} <- synchronizer.get_ofdm_sample;
 
-        //match {.rel, .img} <- demodulation.get;
-        mmioResp <= Valid({pack(rel), pack(img)});
+      //match {.rel, .img} <- demodulation.get;
+      mmioResp <= Valid({pack(rel), pack(img)});
+    end else if (op.addr == 'h1000_0010) begin
+      clear_graph();
+    end else if (op.addr == 'h1000_0014) begin
+      render_graph();
+    end else if (op.addr == 'h1000_0018) begin
+      color_graph(op.data[23:16], op.data[15:8], op.data[7:0]);
+    end else if (op.addr == 'h1000_001C) begin
+      if (draw_graph_state == 0) draw_graph_x <= op.data;
+      if (draw_graph_state == 1) draw_graph_y <= op.data;
+      if (draw_graph_state == 2) draw_graph_scale_x <= op.data;
+      if (draw_graph_state == 3)
+        draw_graph(draw_graph_x, draw_graph_y, draw_graph_scale_x, op.data);
+      draw_graph_state <= draw_graph_state + 1;
+    end else if (op.addr == 'h1000_0020) begin
+      if (op.mask == 0) begin
+        if (viterbi_decoder.canGet) begin
+          let ret <- viterbi_decoder.get;
+          mmioResp <= Valid({0,ret});
+        end else begin
+          mmioResp <= Valid(-1);
+        end
       end else begin
-        dmem.a.put(0, (op.addr-'h8000_0000) >> 2, ?);
-        mmioResp <= Invalid;
+        viterbi_state <= viterbi_state == 2 ? 0 : viterbi_state+1;
+        if (viterbi_state == 0)
+          viterbi_rate <= op.data == 0 ? Invalid : Valid(unpack(truncate(op.data)));
+        if (viterbi_state == 1) viterbi_seq_lsb <= op.data;
+        if (viterbi_state == 2)
+          viterbi_decoder.put(viterbi_rate, {truncate(op.data), viterbi_seq_lsb});
       end
+    end else begin
+      dmem.a.put(op.mask, (op.addr-'h8000_0000) >> 2, op.data);
+      mmioResp <= Invalid;
     end
   endrule
 

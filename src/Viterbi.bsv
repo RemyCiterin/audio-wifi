@@ -1,4 +1,5 @@
 import Constants::*;
+import StmtFSM::*;
 import RegFile::*;
 import Vector::*;
 
@@ -13,6 +14,8 @@ interface ConvEncoder;
 endinterface
 
 interface ConvDecoder;
+  (* always_ready *) method Bool canPut;
+  (* always_ready *) method Bool canGet;
   method Action put(Maybe#(DataRate) rate, Bit#(48) bits);
   method ActionValue#(Bit#(24)) get;
 endinterface
@@ -153,6 +156,7 @@ typedef Bit#(16) Cost;
 
 typedef enum {
   Idle,
+  ResetCosts,
   PathMetric,
   FindBestCandidate,
   ReadTrellis,
@@ -161,86 +165,96 @@ typedef enum {
 
 (* synthesize *)
 module mkConvDecoder(ConvDecoder);
-  Vector#(NumStates, Reg#(Cost)) local_costs <- replicateM(mkRegU);
-  RegFile#(Bit#(5), Vector#(NumStates, State)) trellis <- mkRegFileFull;
+  Reg#(Bit#(1)) costs_idx <- mkReg(0);
+  Vector#(2, RegFile#(State, Cost)) costs <- replicateM(mkRegFileFull);
+  RegFile#(Tuple2#(Bit#(5), State), State) trellis <- mkRegFileFull;
 
-  Reg#(DecoderState) state <- mkReg(Idle);
+  Reg#(DecoderState) phase <- mkReg(Idle);
   Reg#(Bit#(48)) mask_shift <- mkRegU;
   Reg#(Bit#(48)) data_shift <- mkRegU;
   Reg#(DataRate) rate <- mkRegU;
   Reg#(Bit#(5)) index <- mkRegU;
 
-  // Estimate the path metrics going to each states
-  rule update_costs if (state == PathMetric);
-    Vector#(NumStates, Bit#(6)) previous_states = newVector;
-
-    for (Integer int_state = 0; int_state < valueof(NumStates); int_state = int_state + 1) begin
-      State state = fromInteger(int_state);
-
-      State s0 = computePrevState(state, 0);
-      State s1 = computePrevState(state, 1);
-
-      match {.a0, .b0} = computeTransitionOutput(s0, state);
-      match {.a1, .b1} = computeTransitionOutput(s1, state);
-
-      Cost cost0 = local_costs[s0];
-      if (mask_shift[0] == 1 && a0 != data_shift[0]) cost0 = cost0 + 1;
-      if (mask_shift[1] == 1 && b0 != data_shift[1]) cost0 = cost0 + 1;
-
-      Cost cost1 = local_costs[s1];
-      if (mask_shift[0] == 1 && a1 != data_shift[0]) cost1 = cost1 + 1;
-      if (mask_shift[1] == 1 && b1 != data_shift[1]) cost1 = cost1 + 1;
-
-      if (cost0 < cost1) begin
-        local_costs[state] <= cost0;
-        previous_states[state] = s0;
-      end else begin
-        local_costs[state] <= cost1;
-        previous_states[state] = s1;
-      end
-    end
-
-    if (index+1 == 24) state <= FindBestCandidate;
-    trellis.upd(index, previous_states);
-    index <= index+1 == 24 ? 0 : index+1;
-    mask_shift <= mask_shift >> 2;
-    data_shift <= data_shift >> 2;
-  endrule
+  Reg#(State) state <- mkRegU;
 
   Reg#(State) walk_state <- mkRegU;
+  Reg#(Cost) walk_cost <- mkRegU;
 
-  rule find_best_candicate if (state == FindBestCandidate);
-    Cost best_cost = maxBound;
-    State best_state = 0;
+  rule reset_costs if (phase == ResetCosts);
+    costs[costs_idx].upd(state, state == 0 ? 0 : 1024);
+    if (state+1 == 0) phase <= PathMetric;
+    state <= state + 1;
+  endrule
 
-    for (Integer int_state = 0; int_state < valueof(NumStates); int_state = int_state + 1) begin
-      State state = fromInteger(int_state);
+  // Estimate the path metrics going to each states
+  rule update_costs if (phase == PathMetric);
+    State previous_state;
 
-      if (best_cost > local_costs[state]) begin
-        best_cost = local_costs[state];
-        best_state = state;
-      end
+    State s0 = computePrevState(state, 0);
+    State s1 = computePrevState(state, 1);
+
+    match {.a0, .b0} = computeTransitionOutput(s0, state);
+    match {.a1, .b1} = computeTransitionOutput(s1, state);
+
+    Cost cost0 = costs[costs_idx].sub(s0);
+    if (mask_shift[0] == 1 && a0 != data_shift[0]) cost0 = cost0 + 1;
+    if (mask_shift[1] == 1 && b0 != data_shift[1]) cost0 = cost0 + 1;
+
+    Cost cost1 = costs[costs_idx].sub(s1);
+    if (mask_shift[0] == 1 && a1 != data_shift[0]) cost1 = cost1 + 1;
+    if (mask_shift[1] == 1 && b1 != data_shift[1]) cost1 = cost1 + 1;
+
+    if (cost0 < cost1) begin
+      costs[~costs_idx].upd(state, cost0);
+      previous_state = s0;
+    end else begin
+      costs[~costs_idx].upd(state, cost1);
+      previous_state = s1;
     end
 
-    walk_state <= best_state;
-    state <= ReadTrellis;
+    if (state == fromInteger(valueof(NumStates)-1)) begin
+      if (index+1 == 24) phase <= FindBestCandidate;
+      index <= index+1 == 24 ? 0 : index+1;
+      mask_shift <= mask_shift >> 2;
+      data_shift <= data_shift >> 2;
+      costs_idx <= ~costs_idx;
+      walk_cost <= 1024;
+    end
+
+    state <= state + 1;
+    trellis.upd(tuple2(index, state), previous_state);
+  endrule
+
+  rule find_best_candicate if (phase == FindBestCandidate);
+    if (walk_cost > costs[costs_idx].sub(state)) begin
+      walk_cost <= costs[costs_idx].sub(state);
+      walk_state <= state;
+    end
+
+    state <= state + 1;
+    if (state == fromInteger(valueof(NumStates)-1)) begin
+      phase <= ReadTrellis;
+    end
   endrule
 
   Reg#(Bit#(24)) ret <- mkRegU;
 
-  rule read_trellis if (state == ReadTrellis);
-    walk_state <= trellis.sub(23-index)[walk_state];
+  rule read_trellis if (phase == ReadTrellis);
+    walk_state <= trellis.sub(tuple2(23-index,walk_state));
     index <= index+1 == 24 ? 0 : index+1;
     ret[23 - index] <= walk_state[0];
-    if (index+1 == 24) state <= Done;
+    if (index+1 == 24) phase <= Done;
   endrule
 
-  method Action put(Maybe#(DataRate) rate_opt, Bit#(48) p) if (state == Idle);
+  method canPut = phase == Idle;
+  method Action put(Maybe#(DataRate) rate_opt, Bit#(48) p) if (phase == Idle);
     DataRate current_rate = rate;
 
     if (rate_opt matches tagged Valid .r) begin
-      for (Integer i=0; i < valueof(NumStates); i = i + 1) local_costs[i] <= i == 0 ? 0 : maxBound;
+      phase <= ResetCosts;
       current_rate = r;
+    end else begin
+      phase <= PathMetric;
     end
 
     if (puncturing_from_rate(current_rate) == PUNCTURING_1_2) mask_shift <= '1;
@@ -254,12 +268,18 @@ module mkConvDecoder(ConvDecoder);
       data_shift <= undo_puncturing_3_4(truncate(p));
 
     rate <= current_rate;
-    state <= PathMetric;
     index <= 0;
   endmethod
 
-  method ActionValue#(Bit#(24)) get if (state == Done);
-    state <= Idle;
+  method canGet = phase == Done;
+  method ActionValue#(Bit#(24)) get if (phase == Done);
+    phase <= Idle;
     return ret;
   endmethod
+endmodule
+
+(* synthesize *)
+module mkTest(ConvDecoder);
+  let ifc <- mkConvDecoder;
+  return ifc;
 endmodule

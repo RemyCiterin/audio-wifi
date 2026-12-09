@@ -11,8 +11,8 @@ void init_fft() {
     table_rel[i] = fixed_cos(phi);
     table_img[i] = -fixed_sin(phi);
 
-    printf("phi = %d     table_rel[%d] = %d     table_img[%d] = %d\n",
-        phi, i, table_rel[i], i, table_img[i]);
+    //printf("phi = %d     table_rel[%d] = %d     table_img[%d] = %d\n",
+    //    phi, i, table_rel[i], i, table_img[i]);
   }
 }
 

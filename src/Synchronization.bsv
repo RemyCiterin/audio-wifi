@@ -205,8 +205,6 @@ module mkSynchronizer(Synchronizer);
       cmplx(
         rel > 0 ? 1 : -1,
         img > 0 ? 1 : -1
-        //Fxpt{i: rel > 0 ? 0 : -1, f: pack(rel)},
-        //Fxpt{i: img > 0 ? 0 : -1, f: pack(img)}
       );
 
     sts_correlator.push(sample);
@@ -305,14 +303,14 @@ module mkSynchronizer(Synchronizer);
     deq_input_samples;
   endrule
 
-  rule skip_send if (state == Send && lts_delay > 64);
+  rule skip_send if (state == Send && lts_delay >= 64);
     lts_delay <= lts_delay == 80 ? 0 : lts_delay + 1;
     deq_input_samples;
   endrule
 
   method put_sample = input_samples.enq;
 
-  method Action back_to_idle if (state == Send && lts_delay == 80);
+  method Action back_to_idle if (state == Send && lts_delay == 0);
     best_correlation <= 0;
     outputs.clear();
     lts_delay <= 0;
@@ -410,8 +408,8 @@ module mkCarrierDemodulation(CarrierDemodulation);
   method get = toGet(outputQ).get;
 endmodule
 
-(* synthesize *)
-module mkTest(Synchronizer);
-  let ifc <- mkSynchronizer;
-  return ifc;
-endmodule
+//(* synthesize *)
+//module mkTest(Synchronizer);
+//  let ifc <- mkSynchronizer;
+//  return ifc;
+//endmodule

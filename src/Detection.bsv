@@ -471,17 +471,20 @@ module mkWifiDecoder(WifiDecoder);
 
   rule from_demapper;
     Bit#(288) packet <- demapper.get;
+    $display("to deinterleaver: %b", packet);
     deinterleaver.put(rate, packet);
   endrule
 
   rule from_deinterleaver;
     let bits <- deinterleaver.get;
     convdecoder.put(first_decoded ? Valid(rate) : Invalid, bits);
+    $display("conv encoded bits: %b", bits);
     first_decoded <= False;
   endrule
 
   rule from_convdecoder;
     let bits <- convdecoder.get;
+    $display("conv decoded bits: %b", bits);
 
     if (state == Idle) begin
       case (decodeHeader(truncate(bits))) matches

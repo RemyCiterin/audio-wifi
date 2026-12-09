@@ -16,7 +16,7 @@ compile: compiler_rt
 		-ffreestanding -nostdlib src/*.c src/init.S -Tsrc/linker.ld \
 		-o build/main -fno-sanitize=undefined -I src \
 		-Wimplicit-function-declaration ./build/libcompiler_rt.a \
-		-ggdb --no-warnings -Wa -MD -Os
+		--no-warnings -Wa -MD -Os
 
 qemu:
 	qemu-system-riscv32 \

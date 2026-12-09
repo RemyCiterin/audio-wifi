@@ -15,14 +15,11 @@ import Constants::*;
 import Header::*;
 import CORDIC::*;
 
-import Synchronization::*;
-//import Equalisation::*;
 //import Detection::*;
-//import Interleaver::*;
-//import Viterbi::*;
-//import Mapper::*;
 
 import MicroRV::*;
+
+import Viterbi::*;
 
 interface SOC_IFC;
   (* always_ready, always_enabled *)
