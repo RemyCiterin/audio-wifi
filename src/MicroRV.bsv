@@ -21,6 +21,7 @@ export MicroRV(..);
 export DMemRequest(..);
 export mkTestMicroRV;
 export mkMicroRV;
+export DMemPort(..);
 
 typedef Bit#(5) ArchReg;
 ArchReg archZero = 0;
@@ -503,25 +504,25 @@ function Bit#(32) lsuRequestRd(LsuRequest req, Bit#(32) resp);
   endcase;
 endfunction
 
-typedef enum {
-  Fetch,
-  RR,
-  Exec,
-  WB
-} CpuState deriving(Bits, Eq, FShow);
-
 typedef struct {
   Bit#(32) addr;
   Bit#(32) data;
   Bit#(4) mask;
 } DMemRequest deriving(Bits);
 
+interface DMemPort;
+  (* always_ready *) method Bool valid;
+  (* always_ready *) method DMemRequest request;
+  method Action deq;
+
+  method Action respond(Bit#(32) resp);
+endinterface
+
 interface MicroRV;
   method ActionValue#(Bit#(32)) imemReq;
   method Action imemResp(Bit#(32) resp);
 
-  method ActionValue#(DMemRequest) dmemReq;
-  method Action dmemResp(Bit#(32) resp);
+  interface DMemPort dmem;
 
   method Bit#(32) instret;
 endinterface
@@ -631,30 +632,39 @@ module mkMicroRV#(Bool m_ext) (MicroRV);
     exec2wb.deq;
   endrule
 
-  method Action dmemResp(Bit#(32) resp) if (exec2wb.first.req.instr.isMemAccess);
-    let req = exec2wb.first;
-    let lsu = getLsuRequest(req.req);
-    rf.upd(req.req.instr.rd, lsuRequestRd(lsu, resp));
-    exec2wb.deq;
-  endmethod
+  interface DMemPort dmem;
+    method Bool valid = rr2exec.notEmpty && rr2exec.first.instr.isMemAccess;
 
-  method ActionValue#(DMemRequest) dmemReq if (rr2exec.first.instr.isMemAccess);
-    let req = rr2exec.first;
+    method DMemRequest request;
+      let req = rr2exec.notEmpty ? rr2exec.first : ?;
 
-    let lsu = getLsuRequest(req);
-    let data = lsuRequestData(lsu);
-    let mask = lsuRequestMask(lsu);
-    let resp = execAlu(req,m_ext);
+      let lsu = getLsuRequest(req);
+      let data = lsuRequestData(lsu);
+      let mask = lsuRequestMask(lsu);
+      let resp = execAlu(req,m_ext);
 
-    rr2exec.deq;
-    exec2wb.enq(ExecToWB{
-      resp: resp,
-      req: req
-    });
+      if (req.instr.opcode == Store) return DMemRequest{addr: lsu.address, data: data, mask: mask};
+      else return DMemRequest{addr: lsu.address, data: ?, mask: 0};
+    endmethod
 
-    if (req.instr.opcode == Store) return DMemRequest{addr: lsu.address, data: data, mask: mask};
-    else return DMemRequest{addr: lsu.address, data: ?, mask: 0};
-  endmethod
+    method Action deq if (rr2exec.first.instr.isMemAccess);
+      let req = rr2exec.first;
+      let resp = execAlu(req,m_ext);
+
+      rr2exec.deq;
+      exec2wb.enq(ExecToWB{
+        resp: resp,
+        req: req
+      });
+    endmethod
+
+    method Action respond(Bit#(32) resp) if (exec2wb.first.req.instr.isMemAccess);
+      let req = exec2wb.first;
+      let lsu = getLsuRequest(req.req);
+      rf.upd(req.req.instr.rd, lsuRequestRd(lsu, resp));
+      exec2wb.deq;
+    endmethod
+  endinterface
 
   method ActionValue#(Bit#(32)) imemReq if (canFetch[1]);
     fetch2decode.enq(FetchToDecode{pc:pc[1]});
@@ -738,7 +748,8 @@ module mkTestMicroRV(Empty);
   Reg#(Bit#(2)) draw_graph_state <- mkReg(0);
 
   rule dmem_req;
-    let op <- rv.dmemReq;
+    rv.dmem.deq;
+    let op = rv.dmem.request;
     if (op.addr == 'h1000_0000) begin
       $write("%c", op.data[7:0]);
       $fflush(stdout);
@@ -747,10 +758,12 @@ module mkTestMicroRV(Empty);
     end else if (op.addr == 'h1000_0008) begin
       mmioResp <= Valid(rv.instret);
     end else if (op.addr == 'h1000_000C) begin
-      match {.rel, .img} <- synchronizer.get_ofdm_sample;
-
-      //match {.rel, .img} <- demodulation.get;
-      mmioResp <= Valid({pack(rel), pack(img)});
+      if (op.mask == 0) begin
+        match {.rel, .img} <- synchronizer.get_ofdm_sample;
+        mmioResp <= Valid({pack(rel), pack(img)});
+      end else begin
+        synchronizer.back_to_idle;
+      end
     end else if (op.addr == 'h1000_0010) begin
       clear_graph();
     end else if (op.addr == 'h1000_0014) begin
@@ -787,8 +800,8 @@ module mkTestMicroRV(Empty);
   endrule
 
   rule dmem_resp;
-    if (mmioResp matches tagged Valid .r) rv.dmemResp(r);
-    else rv.dmemResp(dmem.a.read);
+    if (mmioResp matches tagged Valid .r) rv.dmem.respond(r);
+    else rv.dmem.respond(dmem.a.read);
   endrule
 endmodule
 

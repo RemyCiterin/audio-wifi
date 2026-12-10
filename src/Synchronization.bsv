@@ -256,12 +256,7 @@ module mkSynchronizer(Synchronizer);
       peak_detector[i] <= peak_detector[i+1];
     end
 
-    $display("samples[%0d] = ", input_number, y_norm, z_norm);
-    //$write("samples[%0d] = ", input_number);
-    //fxptWrite(8, y_norm);
-    //$write("  ");
-    //fxptWrite(8, z_norm);
-    //$display;
+    //$display("samples[%0d] = ", input_number, y_norm, z_norm);
   endrule
 
   /////////////////////////////////////////////////////////////////////////////////////////////////
@@ -324,6 +319,7 @@ module mkSynchronizer(Synchronizer);
     return input_buffer.first;
   endmethod
 endmodule
+
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // A simple square wave numeric oscilator, it's not necessary to use a more complex one because we

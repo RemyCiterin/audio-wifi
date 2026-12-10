@@ -305,7 +305,8 @@ module mkEthTop(Clock rmii_clk, EthTop ifc);
   FIFOF#(Maybe#(Bit#(32))) dmemResp <- mkLFIFOF;
 
   rule dmem_req;
-    let op <- cpu.dmemReq;
+    cpu.dmem.deq;
+    let op = cpu.dmem.request;
     Maybe#(Bit#(32)) resp = Invalid;
     if (op.addr >= 'h8000_0000) memory.b.put(op.mask, (op.addr-'h8000_0000)>>2, op.data);
     if (op.addr == 'h1000_0000 && op.mask[0] == 1) begin
@@ -331,8 +332,8 @@ module mkEthTop(Clock rmii_clk, EthTop ifc);
   rule dmem_resp;
     dmemResp.deq;
     case (dmemResp.first) matches
-      tagged Valid .data : cpu.dmemResp(data);
-      default: cpu.dmemResp(memory.b.read);
+      tagged Valid .data : cpu.dmem.respond(data);
+      default: cpu.dmem.respond(memory.b.read);
     endcase
   endrule
 

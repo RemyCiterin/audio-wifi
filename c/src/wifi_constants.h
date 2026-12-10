@@ -1,6 +1,8 @@
 #ifndef CONSTANTS_H
 #define CONSTANTS_H
 
+#include <stdint.h>
+
 typedef enum {
   BPSK = 1,
   QPSK = 2,
@@ -89,5 +91,28 @@ int data_bits_per_ofdm(rate_t rate);
   Figure 115 of https://pdos.csail.mit.edu/archive/decouto/papers/802.11a.pdf
 */
 void puncturing_mask(puncturing_t puncturing, unsigned *maskA, unsigned *maskB);
+
+/*
+  This function compute the SIGNAL field of a message using the coding rate of the
+  message and the length of the message. The result is returned as a list of 24 integers
+  in the interval {0, 1}, representing the 24 bits of the output field (i-th element
+  represent the i-th bit).
+
+  Source
+  ------
+  Section 17.3.4 of https://pdos.csail.mit.edu/archive/decouto/papers/802.11a.pdf
+*/
+void encode_header(uint32_t *header, rate_t rate, int length);
+
+/*
+  This function is in charge of decoding the header received at the begining of a frame,
+  it returns the decoded length and rate in case of success, or None in case of a
+  failure
+
+  Source
+  ------
+  Section 17.3.4 of https://pdos.csail.mit.edu/archive/decouto/papers/802.11a.pdf
+*/
+int decode_header(uint32_t header, rate_t* rate, int *length);
 
 #endif

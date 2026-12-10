@@ -13,23 +13,10 @@ volatile int *render_graph_ptr = (volatile int*)0x10000014;
 volatile int *color_graph_ptr = (volatile int*)0x10000018;
 volatile int *draw_graph_ptr = (volatile int*)0x1000001C;
 
-volatile int *viterbi_ctrl_ptr = (volatile int*)0x10000020;
+volatile uint32_t *viterbi_ctrl_ptr = (volatile uint32_t*)0x10000020;
 
 // Call the hardware VITERBI accelerator
-uint32_t viterbi_ctrl(rate_t rate, uint32_t a, uint32_t b) {
-  uint32_t msb=0;
-  uint32_t lsb=0;
-
-  for (int i=0; i < 16; i++) {
-    lsb |= ((a>>i)&1) << (2*i);
-    lsb |= ((b>>i)&1) << (2*i+1);
-  }
-
-  for (int i=0; i < 8; i++) {
-    msb |= ((a>>(16+i))&1) << (2*i);
-    msb |= ((b>>(16+i))&1) << (2*i+1);
-  }
-
+uint32_t viterbi_ctrl(rate_t rate, uint32_t lsb, uint32_t msb) {
   *viterbi_ctrl_ptr = rate;
   *viterbi_ctrl_ptr = lsb;
   *viterbi_ctrl_ptr = msb;
@@ -81,6 +68,10 @@ struct sample fetch_sample() {
     return *(struct sample*)(&sample);
 }
 
+void back_to_idle() {
+  *samples = 0;
+}
+
 void fetch_symbol(fixed *rel, fixed *img) {
   for (int i=0; i < 64; i++) {
     struct sample sample = fetch_sample();
@@ -122,7 +113,6 @@ uint8_t demapping_positions[48] = {
   1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20,22,23,24,25,26,
 };
 
-
 void demapping(mapping_type_t type, fixed *rel, fixed* img, uint8_t* out) {
   for (int i=0; i < 48; i++) {
     fixed r = rel[demapping_positions[i]];
@@ -163,7 +153,7 @@ void deinterleave_internal(rate_t rate, uint8_t* in, uint8_t* out) {
   int Ncbps = coded_bits_per_ofdm(rate);
 
   for (int k=0; k < Ncbps; k++) {
-    int s = Nbpsc / 2 > 1 ? 1 : Nbpsc/2;
+    int s = Nbpsc/2 > 1 ? 1 : Nbpsc/2;
     int i = (Ncbps / 16) * (k%16) + (k/16);
     int j = s * (i/s) + ((i+Ncbps - ((16*i)/Ncbps)) % s);
     out[k / Nbpsc] = set_bit(out[k/Nbpsc], k%Nbpsc, get_bit(in[j/Nbpsc],j%Nbpsc));
@@ -181,15 +171,36 @@ void deinterleave(rate_t rate, uint8_t* in, uint8_t* out) {
   if (rate == RATE_54MBPS) deinterleave_internal(RATE_54MBPS, in, out);
 }
 
-codec_t codec;
+uint8_t scrambler_next(uint8_t* state) {
+  uint8_t ret = 1 & ((*state) ^ (*state>>3));
+  *state = (*state >> 1) | (ret << 6);
+  return ret;
+}
+
+uint32_t scrambler_sequence(uint8_t *state, int length) {
+  uint32_t out = 0;
+
+  for (int i=0; i < length; i++) {
+    out |= scrambler_next(state) << i;
+  }
+
+  return out;
+}
+
+void scrambler_reset(uint8_t *state, uint32_t head) {
+  *state = 0b1111111;
+  for (int i=0; i < 128; i++) {
+    uint8_t local_state = *state;
+    uint32_t x = scrambler_sequence(&local_state, 7);
+    if (x == (head&0b1111111)) return;
+    scrambler_next(state);
+  }
+}
 
 int main() {
   printf("Initialize fft\n");
   init_fft();
-  printf("Initialize codec\n");
-  init_codec(&codec);
   clear_graph();
-
 
   int cycle0 = *cycle;
   int instret0 = *instret;
@@ -198,7 +209,17 @@ int main() {
 
   int fetch_cycles = 0;
 
-  for (int symbol_count=0; symbol_count < 20; symbol_count++) {
+  printf("+---------------------------------------------------------------+\n");
+  printf("|                        Enter main loop                        |\n");
+  printf("+---------------------------------------------------------------+\n");
+
+  rate_t rate=RATE_6MBPS;
+  bool need_header = true;
+  bool sync_scrambler = true;
+  uint8_t scrambler_state;
+  int length;
+
+  for (int symbol_count=0; ; symbol_count++) {
     fetch_cycles -= *cycle;
     fetch_symbol(fft_rel, fft_img);
     fetch_cycles += *cycle;
@@ -210,48 +231,84 @@ int main() {
     if (symbol_count == 0) continue;
 
     color_graph(0x10, 0, 0);
-    printf("========== Symbol %d ==========\n", symbol_count);
+    //printf("========== Symbol %d ==========\n", symbol_count);
     for (int i=0; i < 64; i++) {
-      //printf("[%d] rel: %d\timg: %d\n", i, fft_rel[i], fft_img[i]);
       draw_graph(fft_rel[i], fft_img[i], FIXED_SCALE*2, FIXED_SCALE*2);
+      //printf("  [%d] rel: %d   img: %d\n", i, fft_rel[i], fft_img[i]);
     }
 
     //render_graph();
+    demapping(modulation_from_rate(rate), fft_rel, fft_img, demapped_buf);
+    deinterleave(rate, demapped_buf, deinterleaved_buf);
 
-    demapping(BPSK, fft_rel, fft_img, demapped_buf);
+    int data_bits = data_bits_per_ofdm(rate);
+    int subcarier_bits = coded_bits_per_subcarier(rate);
+    int coded_bits = coded_bits_per_ofdm(rate);
 
-    deinterleave(RATE_6MBPS, demapped_buf, deinterleaved_buf);
+    //printf("coded bits: %d  subcarier bits: %d data bits: %d\n",
+    //    coded_bits, subcarier_bits, data_bits);
 
-    uint32_t a=0, b=0;
-    for (int i=0; i < 24; i++) {
-      a |= (uint32_t)(deinterleaved_buf[2*i+0]&1) << i;
-      b |= (uint32_t)(deinterleaved_buf[2*i+1]&1) << i;
+    int bit = 0;
+    for (int chunk=0; chunk < data_bits/24; chunk++) {
+      uint32_t msb=0, lsb=0;
+
+      int bits;
+      switch (puncturing_from_rate(rate)) {
+        case PUNCTURING_1_2: bits=48; break;
+        case PUNCTURING_2_3: bits=36; break;
+        case PUNCTURING_3_4: bits=32; break;
+      }
+
+      for (int i=0; i < bits; i++) {
+        uint32_t x = deinterleaved_buf[bit/subcarier_bits] >> (bit % subcarier_bits) & 1;
+        if (i >= 32) msb |= x << (i-32);
+        else lsb |= x << i;
+        bit++;
+      }
+
+      uint32_t out = viterbi_ctrl(sync_scrambler || need_header ? rate : 0, lsb, msb);
+
+      if (need_header) {
+        int error = decode_header(out, &rate, &length);
+        printf("rate: %d length: %d error: %d\n", rate, length, error);
+        if (error) {
+          back_to_idle();
+        } else {
+          need_header = false;
+        }
+      } else {
+        if (sync_scrambler) {
+          scrambler_reset(&scrambler_state, out&0b1111111);
+          printf("reset scrambler\n");
+          sync_scrambler = false;
+        }
+
+        for (int i=0; i < 24; i++) out ^= scrambler_next(&scrambler_state) << i;
+        printf("%c", out & 0xff);
+        printf("%c", (out>>8) & 0xff);
+        printf("%c", (out>>16) & 0xff);
+
+        length -= 3;
+
+        //printf("length: %d\n", length);
+        if (length < 0) {
+          sync_scrambler = true;
+          need_header = true;
+          rate = RATE_6MBPS;
+          back_to_idle();
+        }
+      }
     }
 
-    int c = *cycle;
-    int i = *instret;
-    uint32_t a_mask = -1;
-    uint32_t b_mask = -1;
-    //uint32_t out = run_codec(&codec, RATE_6MBPS, a, b, a_mask, b_mask);
-    uint32_t out = viterbi_ctrl(RATE_6MBPS, a, b);
-    int delay = *cycle - c;
-    int instr = *instret - i;
-
-    printf("cycles: %d  instret: %d\n", delay, instr);
-
-    for(int i=0; i < 24; i++) {
-      printf("%d", out>>i & 1);
-    }
-    printf("\n");
-
-    int samples_per_second =
-      ((int64_t)(down_sampling_factor * 64 * symbol_count) * 25000000) / (*cycle-cycle0-fetch_cycles);
-
-    int symbol_duration = (*cycle - cycle0 - fetch_cycles) / symbol_count;
-    printf("symbol duration: %d\n", symbol_duration);
-
-
-    printf("speed: %dK/s   symbol: %d:  rel: %d   img: %d\n",
-        samples_per_second/1000, symbol_count, rel, img);
+    //int samples_per_second =
+    //  ((int64_t)(down_sampling_factor * 64 * symbol_count) * 25000000) /
+    //  (*cycle-cycle0-fetch_cycles);
+    //
+    //int symbol_duration = (*cycle - cycle0 - fetch_cycles) / symbol_count;
+    //printf("symbol duration: %d\n", symbol_duration);
+    //
+    //
+    //printf("speed: %dK/s   symbol: %d:  rel: %d   img: %d\n",
+    //    samples_per_second/1000, symbol_count, rel, img);
   }
 }

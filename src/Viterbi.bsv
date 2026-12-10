@@ -152,7 +152,7 @@ function Bit#(6) computePrevState(Bit#(6) s1, Bit#(1) i);
   return {i, s1[5:1]};
 endfunction
 
-typedef Bit#(16) Cost;
+typedef UInt#(16) Cost;
 
 typedef enum {
   Idle,
@@ -181,7 +181,7 @@ module mkConvDecoder(ConvDecoder);
   Reg#(Cost) walk_cost <- mkRegU;
 
   rule reset_costs if (phase == ResetCosts);
-    costs[costs_idx].upd(state, state == 0 ? 0 : 1024);
+    costs[costs_idx].upd(state, state == 0 ? 0 : maxBound);
     if (state+1 == 0) phase <= PathMetric;
     state <= state + 1;
   endrule
@@ -197,12 +197,12 @@ module mkConvDecoder(ConvDecoder);
     match {.a1, .b1} = computeTransitionOutput(s1, state);
 
     Cost cost0 = costs[costs_idx].sub(s0);
-    if (mask_shift[0] == 1 && a0 != data_shift[0]) cost0 = cost0 + 1;
-    if (mask_shift[1] == 1 && b0 != data_shift[1]) cost0 = cost0 + 1;
+    if (mask_shift[0] == 1 && a0 != data_shift[0]) cost0 = boundedPlus(cost0, 1);
+    if (mask_shift[1] == 1 && b0 != data_shift[1]) cost0 = boundedPlus(cost0, 1);
 
     Cost cost1 = costs[costs_idx].sub(s1);
-    if (mask_shift[0] == 1 && a1 != data_shift[0]) cost1 = cost1 + 1;
-    if (mask_shift[1] == 1 && b1 != data_shift[1]) cost1 = cost1 + 1;
+    if (mask_shift[0] == 1 && a1 != data_shift[0]) cost1 = boundedPlus(cost1, 1);
+    if (mask_shift[1] == 1 && b1 != data_shift[1]) cost1 = boundedPlus(cost1, 1);
 
     if (cost0 < cost1) begin
       costs[~costs_idx].upd(state, cost0);
@@ -218,7 +218,7 @@ module mkConvDecoder(ConvDecoder);
       mask_shift <= mask_shift >> 2;
       data_shift <= data_shift >> 2;
       costs_idx <= ~costs_idx;
-      walk_cost <= 1024;
+      walk_cost <= maxBound;
     end
 
     state <= state + 1;
