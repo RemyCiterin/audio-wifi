@@ -1,5 +1,6 @@
 #include "fft.h"
 #include <stdlib.h>
+#include <stdbool.h>
 
 #define TABLE_SIZE 64
 static fixed table_rel[TABLE_SIZE];
@@ -51,7 +52,7 @@ static inline void twiddle_factor(int k, int n, fixed* rel, fixed* img) {
   *img = -fixed_sin(phi);
 }
 
-void fft(fixed* rel_buf, fixed* img_buf, unsigned size) {
+static void fft_core(fixed* rel_buf, fixed* img_buf, unsigned size, bool inverse) {
   int log2size = log2int(size);
 
   for (int i=0; i < size; i++) {
@@ -80,6 +81,7 @@ void fft(fixed* rel_buf, fixed* img_buf, unsigned size) {
         int u = t + half_m;
         fixed w_rel, w_img;
         twiddle_factor(j, m, &w_rel, &w_img);
+        if (inverse) w_img *= -1;
 
         fixed tmp_rel = fixed_mul(rel_buf[u], w_rel) - fixed_mul(img_buf[u], w_img);
         fixed tmp_img = fixed_mul(rel_buf[u], w_img) + fixed_mul(img_buf[u], w_rel);
@@ -90,4 +92,13 @@ void fft(fixed* rel_buf, fixed* img_buf, unsigned size) {
       }
     }
   }
+}
+
+
+void fft(fixed* rel_buf, fixed* img_buf, unsigned size) {
+  return fft_core(rel_buf, img_buf, size, false);
+}
+
+void ifft(fixed* rel_buf, fixed* img_buf, unsigned size) {
+  return fft_core(rel_buf, img_buf, size, true);
 }

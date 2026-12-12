@@ -779,12 +779,8 @@ module mkTestMicroRV(Empty);
       draw_graph_state <= draw_graph_state + 1;
     end else if (op.addr == 'h1000_0020) begin
       if (op.mask == 0) begin
-        if (viterbi_decoder.canGet) begin
-          let ret <- viterbi_decoder.get;
-          mmioResp <= Valid({0,ret});
-        end else begin
-          mmioResp <= Valid(-1);
-        end
+        let ret <- viterbi_decoder.get;
+        mmioResp <= Valid({0,ret});
       end else begin
         viterbi_state <= viterbi_state == 2 ? 0 : viterbi_state+1;
         if (viterbi_state == 0)

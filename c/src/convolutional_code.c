@@ -107,3 +107,65 @@ uint32_t run_codec
 
   return out;
 }
+
+static uint8_t puncturing_2_3_sequence[36] = {
+  0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22,
+  24, 25, 26, 28, 29, 30, 32, 33, 34, 36, 37, 38, 40, 41, 42, 44, 45, 46
+};
+
+static uint8_t puncturing_3_4_sequence[32] = {
+  0, 1, 2, 5, 6, 7, 8, 11, 12, 13, 14, 17, 18, 19, 20, 23, 24, 25,
+  26, 29, 30, 31, 32, 35, 36, 37, 38, 41, 42, 43, 44, 47
+};
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+/// Do puncturing depending on the rate
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void apply_puncturing(rate_t rate, uint32_t a, uint32_t b, uint64_t *out) {
+  uint32_t a_mask, b_mask;
+  *out = 0;
+
+  switch (puncturing_from_rate(rate)) {
+    case PUNCTURING_1_2:
+      a_mask = 0b111111111111111111111111;
+      b_mask = 0b111111111111111111111111;
+      break;
+    case PUNCTURING_2_3:
+      b_mask = 0b010101010101010101010101;
+      a_mask = 0b111111111111111111111111;
+      break;
+    case PUNCTURING_3_4:
+      a_mask = 0b011011011011011011011011;
+      b_mask = 0b101101101101101101101101;
+      break;
+  }
+
+  for (int i=0,j=0; i < 24; i++) {
+    if (a_mask>>i&1) *out |= (a>>i&1) << j++;
+    if (b_mask>>i&1) *out |= (b>>i&1) << j++;
+  }
+}
+
+void undo_puncturing
+  (rate_t rate, uint64_t in, uint32_t *a, uint32_t *b, uint32_t *a_mask, uint32_t *b_mask) {
+
+  switch (puncturing_from_rate(rate)) {
+    case PUNCTURING_1_2:
+      *a_mask = 0b111111111111111111111111;
+      *b_mask = 0b111111111111111111111111;
+      break;
+    case PUNCTURING_2_3:
+      *b_mask = 0b010101010101010101010101;
+      *a_mask = 0b111111111111111111111111;
+      break;
+    case PUNCTURING_3_4:
+      *a_mask = 0b011011011011011011011011;
+      *b_mask = 0b101101101101101101101101;
+      break;
+  }
+
+  for (int i=0,j=0; i < 24; i++) {
+    if (*a_mask>>i&1) *a |= (in>>j++&1) << i;
+    if (*b_mask>>i&1) *b |= (in>>j++&1) << i;
+  }
+}
